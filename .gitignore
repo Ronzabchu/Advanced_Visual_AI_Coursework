@@ -1,0 +1,48 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Virtual environments
+venv/
+env/
+.venv/
+
+# DIV2K dataset (too large for GitHub)
+data/
+datasets/
+*.png
+*.jpg
+*.jpeg
+*.bmp
+*.tif
+
+# Model checkpoints and weights
+checkpoints/
+*.pth
+*.pt
+*.ckpt
+
+# Training logs
+runs/
+logs/
+wandb/
+*.log
+
+# Results (optional — you may want to track some)
+outputs/
+results/
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/
+*.swp
