@@ -1,0 +1,18 @@
+model:
+  num_features: 64
+  num_residual_blocks: 16
+
+train:
+  seed: 42
+  num_epochs: 100
+  batch_size: 16
+  patch_size: 256
+  num_workers: 0
+  augment: false
+  lr_g: 0.0001
+  lr_d: 0.0001
+  weight_decay: 0.0
+  lr_decay_g: 0.999
+  lr_decay_d: 0.999
+  loss_interval: 100
+  val_interval: 500
