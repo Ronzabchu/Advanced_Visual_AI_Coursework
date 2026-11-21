@@ -1,0 +1,208 @@
+"""
+Run Deep Image Prior for super-resolution on the DIV2K validation set.
+
+DIP works per-image: for each LR image, it optimises a network from scratch
+to produce an HR output. There is no training phase across the dataset.
+
+Usage:
+    python train_dip.py --config config_dip.yaml --exp_name dip_run1
+"""
+
+import os
+import argparse
+
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+import matplotlib.pyplot as plt
+from torchvision import transforms
+
+from models.dip import DIPNetwork, get_noise
+from utils.dataloader import get_dataloaders
+from utils.metrics import compute_psnr, compute_ssim, compute_lpips
+from util import build_env, initialize_seed, load_config
+
+
+def downscale(hr, scale):
+    """Bicubic downscale to simulate the forward degradation model."""
+    return F.interpolate(hr, scale_factor=1.0 / scale, mode='bicubic', align_corners=False)
+
+def evaluate(sr, hr):
+    with torch.no_grad():
+        psnr = compute_psnr(sr, hr)
+        ssim = compute_ssim(sr, hr)
+        lpips = compute_lpips(sr, hr)
+    return psnr, ssim, lpips
+
+def plot_curve(val_steps, val_vals, ylabel, title, save_path):
+    plt.plot(val_steps, val_vals, label="Validation")
+    plt.xlabel("Training step")
+    plt.ylabel(ylabel)
+    plt.title(title)
+    plt.legend()
+    plt.grid(True)
+    plt.tight_layout()
+    plt.savefig(save_path)
+    plt.close()
+    
+def run_dip_single(idx, lr, hr, hr_size, cfg, device):
+    """
+    Run DIP optimisation for a single image.
+
+    Args:
+        lr: [1, 3, h, w] tensor — the low-resolution input
+        hr_size: (H, W) — target output resolution
+        cfg: loaded config dict
+        device: torch device
+
+    Returns:
+        sr: [1, 3, H, W] tensor — the super-resolved output
+    """
+    input_depth = cfg['model']['input_depth']
+    num_iter = cfg['train']['num_iter']
+    scale = hr_size[0] // lr.shape[2]
+
+    # Build network — outputs at HR resolution
+    net = DIPNetwork(
+        input_depth=input_depth,
+        output_channels=cfg['model']['output_channels'],
+        num_scales=cfg['model']['num_scales'],
+        channels_down=cfg['model']['channels_down'],
+        channels_up=cfg['model']['channels_up'],
+        channels_skip=cfg['model']['channels_skip'],
+        upsample_mode=cfg['model']['upsample_mode'],
+        pad=cfg['model']['pad'],
+    ).to(device)
+
+    # Random noise input at HR spatial size
+    net_input = get_noise(input_depth, (hr_size[0], hr_size[1]), device=device).detach()
+    net_input_saved = net_input.clone()
+
+    # Optimiser
+    optimizer = torch.optim.Adam(net.parameters(), lr=cfg['train']['lr'])
+    mse = nn.MSELoss()
+
+    # Exponential moving average for smoothing
+    out_avg = None
+    reg_noise_std = 1.0 / 30.0
+    exp_weight = cfg['train']['exp_weight']
+
+    lr = lr.to(device)
+
+    val_loss = []
+    val_steps = []
+    val_psnr = []
+    val_ssim = []
+    val_lpips = []
+    num_save = cfg['train']['num_save']
+
+    for i in range(num_iter):
+        optimizer.zero_grad()
+
+        # Add slight noise to input for regularisation
+        net_input = net_input_saved + torch.randn_like(net_input_saved) * reg_noise_std
+
+        # Forward pass — network outputs HR-sized image
+        out_hr = net(net_input)
+
+        # Downscale output to compare with LR input
+        out_lr = downscale(out_hr, scale)
+
+        # Loss: compare downscaled output with the actual LR image
+        loss = mse(out_lr, lr)
+        loss.backward()
+        optimizer.step()
+
+        # Exponential moving average
+        with torch.no_grad():
+            if out_avg is None:
+                out_avg = out_hr.detach().clone()
+            else:
+                out_avg = out_avg * exp_weight + out_hr.detach() * (1 - exp_weight)
+        if (idx < num_save):
+            if (i+1) % cfg['train']['val_interval'] == 0 and i != 0:
+                psnr, ssim, lpips = evaluate(out_avg, hr)
+                val_loss.append(loss.item())
+                val_psnr.append(psnr)
+                val_ssim.append(ssim)
+                val_lpips.append(lpips)
+                val_steps.append(i+1)
+    if (idx < num_save):
+        return torch.clamp(out_avg, 0, 1), val_loss, val_psnr, val_ssim, val_lpips, val_steps
+    else:
+        return torch.clamp(out_avg, 0, 1)
+
+def run(args, cfg):
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    print("Using device:", device)
+
+    _, val_loader = get_dataloaders(
+        data_root="data",
+        batch_size=1,
+        patch_size=None,
+        num_workers=cfg['train']['num_workers'],
+        augment=False,
+    )
+    num_images = len(val_loader.dataset)
+
+    all_psnr, all_ssim, all_lpips = [], [], []
+    num_save = cfg['train']['num_save']
+
+    for idx, (lr, hr) in enumerate(val_loader):
+        filename = os.path.basename(val_loader.dataset.hr_paths[idx])
+        print(f"\nImage {idx + 1}/{num_images}: {filename}")
+
+        lr, hr = lr.to(device), hr.to(device)
+        hr_size = (hr.shape[2], hr.shape[3])
+
+        # Run DIP
+        if idx < num_save:
+            sr, val_loss, val_psnr, val_ssim, val_lpips, val_steps = run_dip_single(idx, lr, hr, hr_size, cfg, device)
+            plot_curve(val_steps, val_loss, "Loss", "Training and validation loss for generator", os.path.join(args.exp_path, f"loss_curve_{idx}.png"))
+            plot_curve(val_steps, val_psnr, "PSNR", "Validation PSNR", os.path.join(args.exp_path, f"PSNR_curve_{idx}.png"))
+            plot_curve(val_steps, val_ssim, "SSIM", "Validation SSIM", os.path.join(args.exp_path, f"SSIM_curve_{idx}.png"))
+            plot_curve(val_steps, val_lpips, "LPIPS", "Validation LPIPS", os.path.join(args.exp_path, f"LPIPS_curve_{idx}.png"))
+        else:
+            sr = run_dip_single(idx, lr, hr, hr_size, cfg, device)
+        # Compute metrics against ground truth
+        psnr = compute_psnr(sr, hr)
+        ssim = compute_ssim(sr, hr)
+        lpips = compute_lpips(sr, hr)
+
+        all_psnr.append(psnr)
+        all_ssim.append(ssim)
+        all_lpips.append(lpips)
+
+        print(f"  PSNR: {psnr:.2f}, SSIM: {ssim:.4f}, LPIPS: {lpips:.4f}")
+
+        # Save a few sample outputs
+        if idx < num_save:
+            save_path = os.path.join(args.exp_path, filename)
+            transforms.ToPILImage()(sr.squeeze(0).cpu()).save(save_path)
+
+    # Summary
+    print("\n=== Results ===")
+    print(f"Avg PSNR:  {sum(all_psnr) / len(all_psnr):.2f}")
+    print(f"Avg SSIM:  {sum(all_ssim) / len(all_ssim):.4f}")
+    print(f"Avg LPIPS: {sum(all_lpips) / len(all_lpips):.4f}")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--exp_folder', default='exp')
+    parser.add_argument('--exp_name', default=None)
+    parser.add_argument('--config', required=True)
+    args = parser.parse_args()
+
+    args.exp_path = os.path.join(args.exp_folder, args.exp_name) if args.exp_name else args.exp_folder
+    os.makedirs(args.exp_path, exist_ok=True)
+
+    cfg = load_config(args.config)
+    initialize_seed(cfg['train']['seed'])
+    build_env(args.config, 'config.yaml', args.exp_path)
+
+    run(args, cfg)
+
+
+if __name__ == "__main__":
+    main()

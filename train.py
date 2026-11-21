@@ -1,15 +1,12 @@
-import random
 import argparse
 import os
 import torch
 import torch.nn as nn
 import matplotlib.pyplot as plt
-import lpips
-from torch.utils.data import Dataset, DataLoader
 from torch.optim.lr_scheduler import ExponentialLR
-from torchmetrics.image import StructuralSimilarityIndexMeasure
 from models.gan import Generator, Discriminator, count_parameters
 from utils.dataloader import DIV2KDataset, get_dataloaders
+from utils.metrics import compute_psnr, compute_ssim, compute_lpips
 from util import (
     build_env,
     initialize_seed,
@@ -17,7 +14,7 @@ from util import (
     save_checkpoint
 )
 
-def evaluate(generator, discriminator, val_loader, criterion, device, ssim, lpips_fn):
+def evaluate(generator, discriminator, val_loader, criterion, device):
     generator.eval()
     discriminator.eval()
     total_loss_d = total_loss_g = total_psnr = total_ssim = total_lpips = 0.0
@@ -25,14 +22,18 @@ def evaluate(generator, discriminator, val_loader, criterion, device, ssim, lpip
         for lr, hr in val_loader:
             lr, hr = lr.to(device), hr.to(device)
             sr = generator(lr)
-            
+            min_h = min(sr.shape[2], hr.shape[2])
+            min_w = min(sr.shape[3], hr.shape[3])
+            sr = sr[:, :, :min_h, :min_w]
+            hr = hr[:, :, :min_h, :min_w]
+
             real_preds = discriminator(hr)
             fake_preds = discriminator(sr)
             total_loss_d += criterion(real_preds, torch.ones_like(real_preds)).item() + criterion(fake_preds, torch.zeros_like(fake_preds)).item()
             total_loss_g += criterion(fake_preds, torch.ones_like(fake_preds)).item()
-            total_psnr += (10 * torch.log10(1.0 / nn.functional.mse_loss(sr, hr))).item()
-            total_ssim += ssim(sr, hr).item()
-            total_lpips += lpips_fn(sr, hr).item()
+            total_psnr += compute_psnr(sr, hr)
+            total_ssim += compute_ssim(sr, hr)
+            total_lpips += compute_lpips(sr, hr)
 
     return total_loss_d/len(val_loader), total_loss_g/len(val_loader), total_psnr/len(val_loader), total_ssim/len(val_loader), total_lpips/len(val_loader)
 
@@ -65,9 +66,6 @@ def train(args, cfg):
     scheduler_g = ExponentialLR(optimizer_g, cfg['train']['lr_decay_g'])
     scheduler_d = ExponentialLR(optimizer_d, cfg['train']['lr_decay_d'])
     criterion = nn.BCEWithLogitsLoss()
-
-    ssim = StructuralSimilarityIndexMeasure(data_range=1.0).to(device)
-    lpips_fn = lpips.LPIPS(net='alex').to(device)
 
     best_val_psnr = 0.0
 
@@ -107,7 +105,7 @@ def train(args, cfg):
             running_loss_d += loss_d.item()
             running_loss_g += loss_g.item()
             running_steps += 1
-            if step % cfg['train']['loss_interval'] == 0 and step != 0:
+            if step + 1 % cfg['train']['loss_interval'] == 0 and step != 0:
                 avg_loss_d = running_loss_d / running_steps
                 avg_loss_g = running_loss_g / running_steps
                 train_loss_steps.append(step)
@@ -118,8 +116,8 @@ def train(args, cfg):
                 running_loss_d = running_loss_g = 0.0
                 running_steps = 0
 
-            if step % cfg['train']['val_interval'] == 0 and step != 0:
-                val_loss_d, val_loss_g, psnr_score, ssim_score, lpips_score = evaluate(generator, discriminator, val_loader, criterion, device, ssim, lpips_fn)
+            if step + 1 % cfg['train']['val_interval'] == 0 and step != 0:
+                val_loss_d, val_loss_g, psnr_score, ssim_score, lpips_score = evaluate(generator, discriminator, val_loader, criterion, device)
                 generator.train()
                 discriminator.train()
                 val_loss_steps.append(step)
@@ -128,6 +126,8 @@ def train(args, cfg):
                 val_psnr.append(psnr_score)
                 val_ssim.append(ssim_score)
                 val_lpips.append(lpips_score)
+                print(f"  val_loss_d={val_loss_d:.4f}  val_loss_g={val_loss_g:.4f}  "
+                      f"PSNR={psnr_score:.4f}  SSIM={ssim_score:.4f}  LPIPS={lpips_score:.4f}")
                 if psnr_score > best_val_psnr:
                     best_val_psnr = psnr_score
 
@@ -150,9 +150,9 @@ def train(args, cfg):
 
     plot_curve(train_loss_steps, train_losses_d, val_loss_steps, val_losses_d, "Loss", "Training and validation loss for discriminator", os.path.join(args.exp_path, "loss_curve_d.png"))
     plot_curve(train_loss_steps, train_losses_g, val_loss_steps, val_losses_g, "Loss", "Training and validation loss for generator", os.path.join(args.exp_path, "loss_curve_g.png"))
-    plot_curve(None, None, val_loss_steps, val_psnr, "PSNR", "Validation PSNR", os.path.join(args.exp_path, "PSNR.png"))
-    plot_curve(None, None, val_loss_steps, val_ssim, "SSIM", "Validation SSIM", os.path.join(args.exp_path, "SSIM.png"))
-    plot_curve(None, None, val_loss_steps, val_lpips, "LPIPS", "Validation LPIPS", os.path.join(args.exp_path, "LPIPS.png"))
+    plot_curve(None, None, val_loss_steps, val_psnr, "PSNR", "Validation PSNR", os.path.join(args.exp_path, "PSNR_curve.png"))
+    plot_curve(None, None, val_loss_steps, val_ssim, "SSIM", "Validation SSIM", os.path.join(args.exp_path, "SSIM_curve.png"))
+    plot_curve(None, None, val_loss_steps, val_lpips, "LPIPS", "Validation LPIPS", os.path.join(args.exp_path, "LPIPS_curve.png"))
 
 
 def main():

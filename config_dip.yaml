@@ -1,0 +1,21 @@
+model:
+  input_depth: 32
+  output_channels: 3
+  num_scales: 5
+  channels_down: 128
+  channels_up: 128
+  channels_skip: 4
+  upsample_mode: bilinear
+  pad: reflection
+
+data:
+  scale: 8
+
+train:
+  seed: 42
+  num_iter: 2000
+  lr: 0.01
+  exp_weight: 0.99
+  num_save: 5
+  val_interval: 100
+  num_workers: 0
