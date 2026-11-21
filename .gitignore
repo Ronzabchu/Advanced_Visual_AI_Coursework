@@ -37,6 +37,7 @@ wandb/
 # Results (optional — you may want to track some)
 outputs/
 results/
+exp/
 
 # OS files
 .DS_Store
