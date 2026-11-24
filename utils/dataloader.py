@@ -29,11 +29,11 @@ class DIV2KDataset(Dataset):
         hr = Image.open(self.hr_paths[idx]).convert("RGB")
         lr = Image.open(self.lr_paths[idx]).convert("RGB")
 
-        hr = transforms.ToTensor()(hr)
-        lr = transforms.ToTensor()(lr)
-
         if self.patch_size:
             hr, lr = self._random_crop(hr, lr)
+
+        hr = transforms.ToTensor()(hr)
+        lr = transforms.ToTensor()(lr)
 
         if self.augment:
             hr, lr = self._augment(hr, lr)
@@ -41,16 +41,18 @@ class DIV2KDataset(Dataset):
         return lr, hr
 
     def _random_crop(self, hr, lr):
-        scale = hr.shape[1] // lr.shape[1]  # should be 8
+        # PIL uses .size == (width, height)
+        lr_w, lr_h = lr.size
+        scale = hr.size[1] // lr_h  # should be 8
         lr_patch = self.patch_size // scale
 
-        lr_h, lr_w = lr.shape[1], lr.shape[2]
         top = torch.randint(0, lr_h - lr_patch + 1, (1,)).item()
         left = torch.randint(0, lr_w - lr_patch + 1, (1,)).item()
 
-        lr = lr[:, top:top + lr_patch, left:left + lr_patch]
-        hr = hr[:, top * scale:(top + lr_patch) * scale,
-                   left * scale:(left + lr_patch) * scale]
+        # PIL crop box is (left, upper, right, lower)
+        lr = lr.crop((left, top, left + lr_patch, top + lr_patch))
+        hr = hr.crop((left * scale, top * scale,
+                      (left + lr_patch) * scale, (top + lr_patch) * scale))
 
         return hr, lr
 
@@ -95,6 +97,7 @@ def get_dataloaders(data_root, batch_size=16, patch_size=256, num_workers=4, aug
         shuffle=True,
         num_workers=num_workers,
         pin_memory=True,
+        persistent_workers=num_workers > 0,
     )
 
     val_loader = DataLoader(
@@ -103,6 +106,7 @@ def get_dataloaders(data_root, batch_size=16, patch_size=256, num_workers=4, aug
         shuffle=False,
         num_workers=num_workers,
         pin_memory=True,
+        persistent_workers=num_workers > 0,
     )
 
     return train_loader, val_loader

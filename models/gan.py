@@ -1,6 +1,8 @@
 import math
 import torch
 import torch.nn as nn
+from torch.nn.utils.parametrizations import spectral_norm
+
 
 class ResidualBlock(nn.Module):
     def __init__(self, channels):
@@ -66,41 +68,41 @@ class Discriminator(nn.Module):
                  num_features: int = 64):
         super().__init__()
         self.features = nn.Sequential(
-            nn.Conv2d(in_channels, num_features, kernel_size=3, stride=1, padding=1),
+            spectral_norm(nn.Conv2d(in_channels, num_features, kernel_size=3, stride=1, padding=1)),
             nn.LeakyReLU(0.2),
 
-            nn.Conv2d(num_features, num_features, kernel_size=3, stride=2, padding=1),
-            nn.BatchNorm2d(num_features),
+            spectral_norm(nn.Conv2d(num_features, num_features, kernel_size=3, stride=2, padding=1)),
+            #nn.BatchNorm2d(num_features),
             nn.LeakyReLU(0.2),
 
-            nn.Conv2d(num_features, num_features * 2, kernel_size=3, stride=1, padding=1),
-            nn.BatchNorm2d(num_features * 2),
+            spectral_norm(nn.Conv2d(num_features, num_features * 2, kernel_size=3, stride=1, padding=1)),
+            #nn.BatchNorm2d(num_features * 2),
             nn.LeakyReLU(0.2),
 
-            nn.Conv2d(num_features * 2, num_features * 2, kernel_size=3, stride=2, padding=1),
-            nn.BatchNorm2d(num_features * 2),
+            spectral_norm(nn.Conv2d(num_features * 2, num_features * 2, kernel_size=3, stride=2, padding=1)),
+            #nn.BatchNorm2d(num_features * 2),
             nn.LeakyReLU(0.2),
 
-            nn.Conv2d(num_features * 2, num_features * 4, kernel_size=3, stride=1, padding=1),
-            nn.BatchNorm2d(num_features * 4),
+            spectral_norm(nn.Conv2d(num_features * 2, num_features * 4, kernel_size=3, stride=1, padding=1)),
+            #nn.BatchNorm2d(num_features * 4),
             nn.LeakyReLU(0.2),
 
-            nn.Conv2d(num_features * 4, num_features * 4, kernel_size=3, stride=2, padding=1),
-            nn.BatchNorm2d(num_features * 4),
+            spectral_norm(nn.Conv2d(num_features * 4, num_features * 4, kernel_size=3, stride=2, padding=1)),
+            #nn.BatchNorm2d(num_features * 4),
             nn.LeakyReLU(0.2),
 
-            nn.Conv2d(num_features * 4, num_features * 8, kernel_size=3, stride=1, padding=1),
-            nn.BatchNorm2d(num_features * 8),
+            spectral_norm(nn.Conv2d(num_features * 4, num_features * 8, kernel_size=3, stride=1, padding=1)),
+            #nn.BatchNorm2d(num_features * 8),
             nn.LeakyReLU(0.2),
 
-            nn.Conv2d(num_features * 8, num_features * 8, kernel_size=3, stride=2, padding=1),
-            nn.BatchNorm2d(num_features * 8),
+            spectral_norm(nn.Conv2d(num_features * 8, num_features * 8, kernel_size=3, stride=2, padding=1)),
+            #nn.BatchNorm2d(num_features * 8),
             nn.LeakyReLU(0.2),
 
             nn.AdaptiveAvgPool2d(1),
         )
         # Output layer: input size = 1024, output size = 1 (probability of being real or fake)
-        self.classifier = nn.Linear(num_features * 8, 1)
+        self.classifier = spectral_norm(nn.Linear(num_features * 8, 1))
 
     def forward(self, x):
         x = self.features(x)
