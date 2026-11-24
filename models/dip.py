@@ -49,13 +49,13 @@ class DecoderBlock(nn.Module):
     """Upsample -> BatchNorm -> Conv -> Conv (with 1x1)."""
     def __init__(self, in_ch, out_ch, upsample_mode='bilinear', pad='reflection'):
         super().__init__()
-        self.upsample = nn.Upsample(scale_factor=2, mode=upsample_mode)
+        #self.upsample = nn.Upsample(scale_factor=2, mode=upsample_mode)
         self.bn = nn.BatchNorm2d(in_ch)
         self.conv1 = ConvBlock(in_ch, out_ch, kernel_size=3, pad=pad)
         self.conv2 = ConvBlock(out_ch, out_ch, kernel_size=1, pad=pad)
 
     def forward(self, x):
-        x = self.upsample(x)
+        #x = self.upsample(x)
         x = self.bn(x)
         x = self.conv1(x)
         x = self.conv2(x)
@@ -142,6 +142,7 @@ class DIPNetwork(nn.Module):
         for i, decoder in enumerate(self.decoders):
             skip_idx = self.num_scales - 1 - i
             skip_feat = self.skips[skip_idx](encoder_features[skip_idx])
+            h = nn.functional.interpolate(h, size=skip_feat.shape[2:], mode='bilinear', align_corners=False)
             h = torch.cat([skip_feat, h], dim=1)
             h = decoder(h)
 
