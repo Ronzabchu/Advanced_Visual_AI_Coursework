@@ -2,8 +2,8 @@ model:
   input_depth: 32
   output_channels: 3
   num_scales: 4
-  channels_down: 64
-  channels_up: 64
+  channels_down: 32
+  channels_up: 32
   channels_skip: 4
   upsample_mode: bilinear
   pad: reflection

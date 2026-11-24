@@ -10,7 +10,7 @@ Usage:
 
 import os
 import argparse
-
+import time
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -96,6 +96,7 @@ def run_dip_single(idx, lr, hr, hr_size, cfg, device):
     val_lpips = []
     num_save = cfg['train']['num_save']
 
+    t_start = time.perf_counter()
     for i in range(num_iter):
         optimizer.zero_grad()
 
@@ -103,8 +104,9 @@ def run_dip_single(idx, lr, hr, hr_size, cfg, device):
         net_input = net_input_saved + torch.randn_like(net_input_saved) * reg_noise_std
 
         # Forward pass — network outputs HR-sized image
-        out_hr = net(net_input)
-
+        with torch.autocast(device_type='cuda', dtype=torch.bfloat16):
+            out_hr = net(net_input)
+        out_hr = out_hr.float()
         # Downscale output to compare with LR input
         out_lr = downscale(out_hr, scale)
 
@@ -121,12 +123,20 @@ def run_dip_single(idx, lr, hr, hr_size, cfg, device):
                 out_avg = out_avg * exp_weight + out_hr.detach() * (1 - exp_weight)
         if (idx < num_save):
             if (i+1) % cfg['train']['val_interval'] == 0 and i != 0:
+                if device.type == 'cuda':
+                    torch.cuda.synchronize()        # wait for GPU work to finish before reading the clock
+                step_time = (time.perf_counter() - t_start) / cfg['train']['val_interval']
+
                 psnr, ssim, lpips = evaluate(out_avg, hr)
                 val_loss.append(loss.item())
                 val_psnr.append(psnr)
                 val_ssim.append(ssim)
                 val_lpips.append(lpips)
                 val_steps.append(i+1)
+
+                print(f"Step: {i+1}/{num_iter} Loss: {loss.item():.4f} PSNR: {psnr:.4f} SSIM: {ssim:.4f} LPIPS: {lpips:.4f} Step Time: {step_time:.4f}s ")
+                t_start = time.perf_counter()
+    
     if (idx < num_save):
         return torch.clamp(out_avg, 0, 1), val_loss, val_psnr, val_ssim, val_lpips, val_steps
     else:
@@ -135,7 +145,7 @@ def run_dip_single(idx, lr, hr, hr_size, cfg, device):
 def run(args, cfg):
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print("Using device:", device)
-
+    torch.backends.cudnn.benchmark = True
     _, val_loader = get_dataloaders(
         data_root="data",
         batch_size=1,
@@ -150,43 +160,49 @@ def run(args, cfg):
 
 
     for idx, (lr, hr) in enumerate(val_loader):
+        filename = os.path.basename(val_loader.dataset.hr_paths[idx])
+        img_name = os.path.splitext(filename)[0]          # "0801.png" -> "0801"
+        img_dir = os.path.join(args.exp_path, img_name)
+        os.makedirs(img_dir, exist_ok=True)
+        print(f"\nImage {idx + 1}/{num_images}: {filename}")
+
+        lr, hr = lr.to(device), hr.to(device)
+        hr_size = (hr.shape[2], hr.shape[3])
+
+        # Run DIP
         if idx < num_save:
-            filename = os.path.basename(val_loader.dataset.hr_paths[idx])
-            print(f"\nImage {idx + 1}/{num_images}: {filename}")
+            sr, val_loss, val_psnr, val_ssim, val_lpips, val_steps = run_dip_single(idx, lr, hr, hr_size, cfg, device)
+            plot_curve(val_steps, val_loss, "Loss", "Training and validation loss for generator", os.path.join(img_dir, f"loss_curve_{idx}.png"))
+            plot_curve(val_steps, val_psnr, "PSNR", "Validation PSNR", os.path.join(img_dir, f"PSNR_curve_{idx}.png"))
+            plot_curve(val_steps, val_ssim, "SSIM", "Validation SSIM", os.path.join(img_dir, f"SSIM_curve_{idx}.png"))
+            plot_curve(val_steps, val_lpips, "LPIPS", "Validation LPIPS", os.path.join(img_dir, f"LPIPS_curve_{idx}.png"))
+        else:
+            sr = run_dip_single(idx, lr, hr, hr_size, cfg, device)
+        # Compute metrics against ground truth
+        psnr = compute_psnr(sr, hr)
+        ssim = compute_ssim(sr, hr)
+        lpips = compute_lpips(sr, hr)
 
-            lr, hr = lr.to(device), hr.to(device)
-            hr_size = (hr.shape[2], hr.shape[3])
+        all_psnr.append(psnr)
+        all_ssim.append(ssim)
+        all_lpips.append(lpips)
 
-            # Run DIP
-            if idx < num_save:
-                sr, val_loss, val_psnr, val_ssim, val_lpips, val_steps = run_dip_single(idx, lr, hr, hr_size, cfg, device)
-                plot_curve(val_steps, val_loss, "Loss", "Training and validation loss for generator", os.path.join(args.exp_path, f"loss_curve_{idx}.png"))
-                plot_curve(val_steps, val_psnr, "PSNR", "Validation PSNR", os.path.join(args.exp_path, f"PSNR_curve_{idx}.png"))
-                plot_curve(val_steps, val_ssim, "SSIM", "Validation SSIM", os.path.join(args.exp_path, f"SSIM_curve_{idx}.png"))
-                plot_curve(val_steps, val_lpips, "LPIPS", "Validation LPIPS", os.path.join(args.exp_path, f"LPIPS_curve_{idx}.png"))
-            else:
-                sr = run_dip_single(idx, lr, hr, hr_size, cfg, device)
-            # Compute metrics against ground truth
-            psnr = compute_psnr(sr, hr)
-            ssim = compute_ssim(sr, hr)
-            lpips = compute_lpips(sr, hr)
+        print(f"  PSNR: {psnr:.2f}, SSIM: {ssim:.4f}, LPIPS: {lpips:.4f}")
 
-            all_psnr.append(psnr)
-            all_ssim.append(ssim)
-            all_lpips.append(lpips)
-
-            print(f"  PSNR: {psnr:.2f}, SSIM: {ssim:.4f}, LPIPS: {lpips:.4f}")
-
-            # Save a few sample outputs
-            if idx < num_save:
-                save_path = os.path.join(args.exp_path, filename)
-                transforms.ToPILImage()(sr.squeeze(0).cpu()).save(save_path)
-                results_path = os.path.join(args.exp_path, "test_results.txt")
-                with open(results_path, "w") as f:
-                    f.write(f"val loss: {val_loss:.4f}\n")
-                    f.write(f"val psnr: {val_psnr:.4f}\n")
-                    f.write(f"val ssim: {val_ssim:.4f}\n")
-                    f.write(f"val lpips: {val_lpips:.4f}\n")
+        # Save a few sample outputs
+        if idx < num_save:
+            save_path = os.path.join(img_dir, filename)
+            transforms.ToPILImage()(sr.squeeze(0).cpu()).save(save_path)
+            comparison = torch.cat([hr, sr], dim=3)          # dim 3 = width
+            transforms.ToPILImage()(comparison.squeeze(0).cpu()).save(
+                os.path.join(img_dir, f"{img_name}_comparison.png")
+            )
+            results_path = os.path.join(img_dir, "test_results.txt")
+            with open(results_path, "w") as f:
+                f.write(f"val loss: {val_loss[-1]:.4f}\n")
+                f.write(f"val psnr: {psnr:.4f}\n")
+                f.write(f"val ssim: {ssim:.4f}\n")
+                f.write(f"val lpips: {lpips:.4f}\n")
         if (idx + 1) == num_save:
             break
 

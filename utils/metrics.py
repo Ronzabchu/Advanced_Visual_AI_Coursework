@@ -31,4 +31,4 @@ def compute_ssim(sr, hr):
 
 
 def compute_lpips(sr, hr):
-    return _get_lpips(sr.device)(sr, hr).item()
+    return _get_lpips(sr.device)(sr, hr, normalize=True).item()
