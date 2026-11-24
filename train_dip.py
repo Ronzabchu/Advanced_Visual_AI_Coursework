@@ -149,36 +149,37 @@ def run(args, cfg):
     num_save = cfg['train']['num_save']
 
     for idx, (lr, hr) in enumerate(val_loader):
-        filename = os.path.basename(val_loader.dataset.hr_paths[idx])
-        print(f"\nImage {idx + 1}/{num_images}: {filename}")
-
-        lr, hr = lr.to(device), hr.to(device)
-        hr_size = (hr.shape[2], hr.shape[3])
-
-        # Run DIP
         if idx < num_save:
-            sr, val_loss, val_psnr, val_ssim, val_lpips, val_steps = run_dip_single(idx, lr, hr, hr_size, cfg, device)
-            plot_curve(val_steps, val_loss, "Loss", "Training and validation loss for generator", os.path.join(args.exp_path, f"loss_curve_{idx}.png"))
-            plot_curve(val_steps, val_psnr, "PSNR", "Validation PSNR", os.path.join(args.exp_path, f"PSNR_curve_{idx}.png"))
-            plot_curve(val_steps, val_ssim, "SSIM", "Validation SSIM", os.path.join(args.exp_path, f"SSIM_curve_{idx}.png"))
-            plot_curve(val_steps, val_lpips, "LPIPS", "Validation LPIPS", os.path.join(args.exp_path, f"LPIPS_curve_{idx}.png"))
-        else:
-            sr = run_dip_single(idx, lr, hr, hr_size, cfg, device)
-        # Compute metrics against ground truth
-        psnr = compute_psnr(sr, hr)
-        ssim = compute_ssim(sr, hr)
-        lpips = compute_lpips(sr, hr)
+            filename = os.path.basename(val_loader.dataset.hr_paths[idx])
+            print(f"\nImage {idx + 1}/{num_images}: {filename}")
 
-        all_psnr.append(psnr)
-        all_ssim.append(ssim)
-        all_lpips.append(lpips)
+            lr, hr = lr.to(device), hr.to(device)
+            hr_size = (hr.shape[2], hr.shape[3])
 
-        print(f"  PSNR: {psnr:.2f}, SSIM: {ssim:.4f}, LPIPS: {lpips:.4f}")
+            # Run DIP
+            if idx < num_save:
+                sr, val_loss, val_psnr, val_ssim, val_lpips, val_steps = run_dip_single(idx, lr, hr, hr_size, cfg, device)
+                plot_curve(val_steps, val_loss, "Loss", "Training and validation loss for generator", os.path.join(args.exp_path, f"loss_curve_{idx}.png"))
+                plot_curve(val_steps, val_psnr, "PSNR", "Validation PSNR", os.path.join(args.exp_path, f"PSNR_curve_{idx}.png"))
+                plot_curve(val_steps, val_ssim, "SSIM", "Validation SSIM", os.path.join(args.exp_path, f"SSIM_curve_{idx}.png"))
+                plot_curve(val_steps, val_lpips, "LPIPS", "Validation LPIPS", os.path.join(args.exp_path, f"LPIPS_curve_{idx}.png"))
+            else:
+                sr = run_dip_single(idx, lr, hr, hr_size, cfg, device)
+            # Compute metrics against ground truth
+            psnr = compute_psnr(sr, hr)
+            ssim = compute_ssim(sr, hr)
+            lpips = compute_lpips(sr, hr)
 
-        # Save a few sample outputs
-        if idx < num_save:
-            save_path = os.path.join(args.exp_path, filename)
-            transforms.ToPILImage()(sr.squeeze(0).cpu()).save(save_path)
+            all_psnr.append(psnr)
+            all_ssim.append(ssim)
+            all_lpips.append(lpips)
+
+            print(f"  PSNR: {psnr:.2f}, SSIM: {ssim:.4f}, LPIPS: {lpips:.4f}")
+
+            # Save a few sample outputs
+            if idx < num_save:
+                save_path = os.path.join(args.exp_path, filename)
+                transforms.ToPILImage()(sr.squeeze(0).cpu()).save(save_path)
 
     # Summary
     print("\n=== Results ===")

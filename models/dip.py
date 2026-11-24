@@ -142,6 +142,7 @@ class DIPNetwork(nn.Module):
         for i, decoder in enumerate(self.decoders):
             skip_idx = self.num_scales - 1 - i
             skip_feat = self.skips[skip_idx](encoder_features[skip_idx])
+            h = nn.functional.interpolate(h, size=skip_feat.shape[2:], mode='bilinear', align_corners=False)
             h = torch.cat([skip_feat, h], dim=1)
             h = decoder(h)
 
