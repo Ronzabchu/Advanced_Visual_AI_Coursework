@@ -181,13 +181,12 @@ def run(args, cfg):
             if idx < num_save:
                 save_path = os.path.join(args.exp_path, filename)
                 transforms.ToPILImage()(sr.squeeze(0).cpu()).save(save_path)
-
-            results_path = os.path.join(checkpoint_dir, "test_results.txt")
-            with open(results_path, "w") as f:
-                f.write(f"val loss: {val_loss:.4f}\n")
-                f.write(f"val psnr: {val_psnr:.4f}\n")
-                f.write(f"val ssim: {val_ssim:.4f}\n")
-                f.write(f"val lpips: {val_lpips:.4f}\n")
+                results_path = os.path.join(args.exp_path, "test_results.txt")
+                with open(results_path, "w") as f:
+                    f.write(f"val loss: {val_loss:.4f}\n")
+                    f.write(f"val psnr: {val_psnr:.4f}\n")
+                    f.write(f"val ssim: {val_ssim:.4f}\n")
+                    f.write(f"val lpips: {val_lpips:.4f}\n")
         if (idx + 1) == num_save:
             break
 
