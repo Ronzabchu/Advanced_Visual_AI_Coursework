@@ -56,7 +56,7 @@ def run_dip_single(idx, lr, hr, hr_size, cfg, device):
         device: torch device
 
     Returns:
-        sr: [1, 3, H, W] tensor — the super-resolved output
+        sr: [1, 3, H, W] tensor — the super-resolved         output
     """
     input_depth = cfg['model']['input_depth']
     num_iter = cfg['train']['num_iter']
@@ -148,6 +148,7 @@ def run(args, cfg):
     all_psnr, all_ssim, all_lpips = [], [], []
     num_save = cfg['train']['num_save']
 
+
     for idx, (lr, hr) in enumerate(val_loader):
         filename = os.path.basename(val_loader.dataset.hr_paths[idx])
         print(f"\nImage {idx + 1}/{num_images}: {filename}")
@@ -179,6 +180,15 @@ def run(args, cfg):
         if idx < num_save:
             save_path = os.path.join(args.exp_path, filename)
             transforms.ToPILImage()(sr.squeeze(0).cpu()).save(save_path)
+
+            results_path = os.path.join(checkpoint_dir, "test_results.txt")
+            with open(results_path, "w") as f:
+                f.write(f"val loss: {val_loss:.4f}\n")
+                f.write(f"val psnr: {val_psnr:.4f}\n")
+                f.write(f"val ssim: {val_ssim:.4f}\n")
+                f.write(f"val lpips: {val_lpips:.4f}\n")
+        if (idx + 1) == num_save:
+            break
 
     # Summary
     print("\n=== Results ===")
