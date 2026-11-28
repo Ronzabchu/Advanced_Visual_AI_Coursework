@@ -1,7 +1,7 @@
 model:
   input_depth: 32
   output_channels: 3
-  num_scales: 4
+  num_scales: 5
   channels_down: 32
   channels_up: 32
   channels_skip: 4
@@ -9,13 +9,16 @@ model:
   pad: reflection
 
 data:
-  scale: 8
+  upscale_factor: 16
 
 train:
   seed: 42
   num_iter: 2000
   lr: 0.01
   exp_weight: 0.99
-  num_save: 5
-  val_interval: 100
+  tv_weight: 1.0e-6
+  num_save: 10
+  val_interval: 400
+  snap_interval: 400
   num_workers: 0
+

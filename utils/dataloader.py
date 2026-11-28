@@ -1,7 +1,7 @@
 import os
 import glob
 import torch
-from torch.utils.data import Dataset, DataLoader
+from torch.utils.data import Dataset, DataLoader, Subset
 from torchvision import transforms
 from PIL import Image
 
@@ -76,7 +76,7 @@ class DIV2KDataset(Dataset):
         return hr, lr
 
 
-def get_dataloaders(data_root, batch_size=16, patch_size=256, num_workers=4, augment=False):
+def get_dataloaders(data_root, batch_size=16, patch_size=256, num_workers=4, augment=False, val_split=None):
     train_set = DIV2KDataset(
         hr_dir=os.path.join(data_root, "HR_Train"),
         lr_dir=os.path.join(data_root, "LR_Train"),
@@ -84,29 +84,66 @@ def get_dataloaders(data_root, batch_size=16, patch_size=256, num_workers=4, aug
         augment=augment,
     )
 
-    val_set = DIV2KDataset(
+    test_set = DIV2KDataset(
         hr_dir=os.path.join(data_root, "HR_Valid"),
         lr_dir=os.path.join(data_root, "LR_Valid"),
         patch_size=None,
         augment=False,
     )
+    if val_split is not None:
+        val_set = DIV2KDataset(
+            hr_dir=os.path.join(data_root, "HR_Train"),
+            lr_dir=os.path.join(data_root, "LR_Train"),
+            patch_size=None,
+            augment=False,
+        )
+        n = len(train_set)
+        train_subset = Subset(train_set, range(0, n - val_split))
+        val_subset = Subset(val_set, range(n - val_split, n))
 
-    train_loader = DataLoader(
-        train_set,
-        batch_size=batch_size,
-        shuffle=True,
-        num_workers=num_workers,
-        pin_memory=True,
-        persistent_workers=num_workers > 0,
-    )
+        train_loader = DataLoader(
+            train_subset,
+            batch_size=batch_size,
+            shuffle=True,
+            num_workers=num_workers,
+            pin_memory=True,
+            persistent_workers=num_workers > 0,
+        )
 
-    val_loader = DataLoader(
-        val_set,
-        batch_size=1,  # full images at validation
-        shuffle=False,
-        num_workers=num_workers,
-        pin_memory=True,
-        persistent_workers=num_workers > 0,
-    )
+        val_loader = DataLoader(
+            val_subset,
+            batch_size=1,  # full images at validation
+            shuffle=False,
+            num_workers=num_workers,
+            pin_memory=True,
+            persistent_workers=num_workers > 0,
+        )
 
-    return train_loader, val_loader
+        test_loader = DataLoader(
+            test_set, 
+            batch_size=1, 
+            shuffle=False,
+            num_workers=num_workers, 
+            pin_memory=True,
+            persistent_workers=num_workers > 0)
+
+        return train_loader, val_loader, test_loader
+    else:
+        train_loader = DataLoader(
+            train_set,
+            batch_size=batch_size,
+            shuffle=True,
+            num_workers=num_workers,
+            pin_memory=True,
+            persistent_workers=num_workers > 0,
+        )
+
+        val_loader = DataLoader(
+            test_set,
+            batch_size=1,  # full images at validation
+            shuffle=False,
+            num_workers=num_workers,
+            pin_memory=True,
+            persistent_workers=num_workers > 0,
+        )
+        return train_loader, val_loader

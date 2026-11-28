@@ -38,6 +38,10 @@ wandb/
 outputs/
 results/
 exp/
+exp_dip/
+exp_dip_x16/
+exp_gan/
+exp_gan_x16/
 
 # OS files
 .DS_Store

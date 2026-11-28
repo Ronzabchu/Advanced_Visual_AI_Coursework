@@ -1,0 +1,9 @@
+# PyTorch CUDA 13.0 build (for the NVIDIA GPU). For CPU-only, remove the index line.
+--extra-index-url https://download.pytorch.org/whl/cu130
+torch==2.14.1+cu130
+torchvision==0.29.1+cu130
+torchmetrics==1.9.0
+lpips
+matplotlib
+Pillow
+PyYAML
