@@ -9,7 +9,7 @@ model:
   pad: reflection
 
 data:
-  upscale_factor: 16
+  upscale_factor: 8
 
 train:
   seed: 42
@@ -22,3 +22,5 @@ train:
   snap_interval: 400
   num_workers: 0
 
+test:
+  sigma: 0.02 #0.02, 0.05, 0.10

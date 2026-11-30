@@ -16,7 +16,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 import matplotlib.pyplot as plt
 from torchvision import transforms
-
+from tqdm import tqdm
 from models.dip import DIPNetwork, get_noise
 from utils.dataloader import get_dataloaders
 from utils.metrics import compute_psnr, compute_ssim, compute_lpips
@@ -26,6 +26,10 @@ from util import build_env, initialize_seed, load_config
 def downscale(hr, scale):
     """Bicubic downscale to simulate the forward degradation model."""
     return F.interpolate(hr, scale_factor=1.0 / scale, mode='bicubic', align_corners=False, antialias=True)
+
+def add_noise(img_tensor, sigma):
+    noisy = img_tensor + torch.randn_like(img_tensor) * sigma
+    return torch.clamp(noisy, 0, 1)
 
 def evaluate(sr, hr):
     with torch.no_grad():
@@ -39,15 +43,16 @@ def tv_loss(x):
            torch.mean(torch.abs(x[:, :, :-1, :] - x[:, :, 1:, :]))
 
 def plot_curve(val_steps, val_vals, ylabel, title, save_path):
-    plt.plot(val_steps, val_vals, label="Validation")
-    plt.xlabel("Training step")
-    plt.ylabel(ylabel)
-    plt.title(title)
-    plt.legend()
-    plt.grid(True)
-    plt.tight_layout()
-    plt.savefig(save_path)
-    plt.close()
+    fig, ax = plt.subplots(figsize=(6, 4))
+    ax.plot(val_steps, val_vals, color='steelblue', label="Validation")
+    ax.set_xlabel("Training step")
+    ax.set_ylabel(ylabel)
+    ax.set_title(title)
+    ax.legend()
+    ax.grid(True, alpha=0.3, linestyle='--')
+    fig.tight_layout()
+    fig.savefig(save_path, dpi=300)
+    plt.close(fig)
     
 def run_dip_single(idx, lr, hr, hr_size, cfg, device):
     """
@@ -104,7 +109,8 @@ def run_dip_single(idx, lr, hr, hr_size, cfg, device):
     snapshots = []
 
     t_start = time.perf_counter()
-    for i in range(num_iter):
+    #for i in range(num_iter):
+    for i in tqdm(range(num_iter), desc=f"Image {idx+1}"):
         optimizer.zero_grad()
 
         # Add slight noise to input for regularisation
@@ -188,6 +194,9 @@ def run(args, cfg):
 
         if cfg['data']['upscale_factor'] == 16:
             lr = F.interpolate(lr, scale_factor=0.5, mode='bicubic', align_corners=False, antialias=True).clamp(0, 1)
+
+        if cfg['test']['sigma'] > 0.0:
+            lr = add_noise(lr, cfg['test']['sigma'])
         # Run DIP
         if idx < num_save:
         #if idx == 1:
