@@ -1,0 +1,19 @@
+data:
+  upscale_factor: 16
+
+train:
+  seed: 42
+  num_epochs: 100
+  batch_size: 4
+  patch_size: 384
+  num_workers: 4
+  val_split: 80
+  augment: true
+  lr: 2.0e-4
+  weight_decay: 0.0
+  lr_decay: 0.99
+  loss_interval: 50
+  val_interval: 200
+
+test:
+  sigma: 0.0

@@ -850,6 +850,8 @@ class SwinIR(nn.Module):
         flops += self.upsample.flops()
         return flops
 
+def count_parameters(model):
+    return sum(p.numel() for p in model.parameters() if p.requires_grad)
 
 if __name__ == '__main__':
     upscale = 4

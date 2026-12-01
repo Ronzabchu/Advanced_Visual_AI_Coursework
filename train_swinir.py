@@ -12,7 +12,7 @@ import torchvision
 import torchvision.transforms.functional as TF
 import torch.nn.functional as F
 from tqdm import tqdm
-from models.network_swinir import SwinIR
+from models.network_swinir import SwinIR, count_parameters
 from utils.dataloader import DIV2KDataset, get_dataloaders
 from utils.metrics import compute_psnr, compute_ssim, compute_lpips
 from util import (
@@ -30,13 +30,23 @@ def add_noise(img_tensor, sigma):
 
 def evaluate(model, val_loader, criterion, cfg, device):
     model.eval()
-    total_loss_d = total_loss_g = total_psnr = total_ssim = total_lpips = 0.0
+    total_loss = total_psnr = total_ssim = total_lpips = 0.0
+    window_size = 8
+    scale = cfg['data']['upscale_factor']
     with torch.no_grad():
         for lr, hr in val_loader:
             lr, hr = lr.to(device), hr.to(device)
-            if cfg['data']['upscale_factor'] == 16:
+            if scale == 16:
                 lr = F.interpolate(lr, scale_factor=0.5, mode='bicubic', align_corners=False, antialias=True).clamp(0, 1)
-            sr = model(lr).clamp(0,1)
+            
+            _, _, h_old, w_old = lr.size()
+            h_pad = (h_old // window_size + 1) * window_size - h_old
+            w_pad = (w_old // window_size + 1) * window_size - w_old
+            lr_padded = torch.cat([lr, torch.flip(lr, [2])], 2)[:, :, :h_old + h_pad, :]
+            lr_padded = torch.cat([lr_padded, torch.flip(lr_padded, [3])], 3)[:, :, :, :w_old + w_pad]
+            sr = model(lr_padded)
+            sr = sr[..., :h_old * scale, :w_old * scale].clamp(0, 1)
+
             min_h = min(sr.shape[2], hr.shape[2])
             min_w = min(sr.shape[3], hr.shape[3])
             sr = sr[:, :, :min_h, :min_w]
@@ -49,9 +59,9 @@ def evaluate(model, val_loader, criterion, cfg, device):
             hr_crop = TF.center_crop(hr, [cfg['train']['patch_size'], cfg['train']['patch_size']])
             sr_crop = TF.center_crop(sr, [cfg['train']['patch_size'], cfg['train']['patch_size']])
             
-            total_loss_g += criterion()
+            total_loss += criterion(sr_crop, hr_crop)
     n = len(val_loader)
-    return total_loss_d / n, total_loss_g / n, total_psnr / n, total_ssim / n, total_lpips / n
+    return total_loss / n, total_psnr / n, total_ssim / n, total_lpips / n
 
 def plot_curve(train_steps, train_vals, val_steps, val_vals, loss, ylabel, title, save_path):
     fig, ax = plt.subplots(figsize=(6, 4))
@@ -83,17 +93,24 @@ def train(args, cfg):
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print("Using device:", device)
 
-    generator = Generator(num_features=cfg['model']['num_features'], num_residual_blocks=cfg['model']['num_residual_blocks'], upscale_factor=cfg['data']['upscale_factor']).to(device)
-    print(f"Generator trainable parameters: {count_parameters(generator):,}")
+    scale = cfg['data']['upscale_factor']
+    window_size = 8
+    model = SwinIR(
+            upscale=scale, in_chans=3, img_size=48, window_size=window_size,
+            img_range=1., depths=[6, 6, 6, 6, 6, 6], embed_dim=180,
+            num_heads=[6, 6, 6, 6, 6, 6], mlp_ratio=2,
+            upsampler='pixelshuffle', resi_connection='1conv'
+        ).to(device)
+    pretrained = torch.load("model_zoo/swinir/001_classicalSR_DIV2K_s48w8_SwinIR-M_x8.pth", map_location=device)
+    params = pretrained['params'] if 'params' in pretrained else pretrained
+    model.load_state_dict(params, strict=False)  # loads everything that matches, skips the rest
+    print(f"SwinIR trainable parameters: {count_parameters(model):,}")
 
-    optimizer_g = torch.optim.AdamW(generator.parameters(), lr=cfg['train']['lr_g'], weight_decay=cfg['train']['weight_decay'])
-    optimizer_d = torch.optim.AdamW(discriminator.parameters(), lr=cfg['train']['lr_d'], weight_decay=cfg['train']['weight_decay'])
+    optimizer = torch.optim.AdamW(model.parameters(), lr=cfg['train']['lr'], weight_decay=cfg['train']['weight_decay'])
+    scheduler = ExponentialLR(optimizer, cfg['train']['lr_decay'])
 
-    scheduler_g = ExponentialLR(optimizer_g, cfg['train']['lr_decay_g'])
-    scheduler_d = ExponentialLR(optimizer_d, cfg['train']['lr_decay_d'])
-    criterion = nn.BCEWithLogitsLoss()
+    criterion = nn.L1Loss()
 
-    best_val_lpips = float('inf')
     best_val_psnr = 0.0
     bicubic_psnr_val = bicubic_ssim_val = bicubic_lpips_val = 0.0
 
@@ -106,14 +123,16 @@ def train(args, cfg):
             bicubic_psnr_val += compute_psnr(bicubic, hr)
             bicubic_ssim_val += compute_ssim(bicubic, hr)
             bicubic_lpips_val += compute_lpips(bicubic, hr)
+
     n = len(val_loader)
     bicubic_psnr_val /= n
     bicubic_ssim_val /= n
     bicubic_lpips_val /= n
 
     train_loss_steps = []
-    train_pixel_losses_g = []
+    train_losses = []
     val_loss_steps = []
+    val_losses = []
     val_psnr = []
     val_ssim = []
     val_lpips = []
@@ -121,37 +140,45 @@ def train(args, cfg):
     bicubic_ssim = []
     bicubic_lpips = []
     step = 0
-    running_pixel_loss_g = 0.0
-    running_pretraining_steps = 0
+    running_loss = 0.0
+    running_steps = 0
 
-    pretrained_dir = os.path.join(args.exp_path, "pretrained_graphs")
-    os.makedirs(pretrained_dir, exist_ok=True)
-    for epoch in range(cfg['train']['pretrain_epochs']):
-        for lr, hr in tqdm(train_loader, desc=f"Epoch {epoch+1}/{cfg['train']['pretrain_epochs']}"):
+    graph_dir = os.path.join(args.exp_path, "training_graphs")
+    os.makedirs(graph_dir, exist_ok=True)
+    for epoch in range(cfg['train']['num_epochs']):
+        for lr, hr in tqdm(train_loader, desc=f"Epoch {epoch+1}/{cfg['train']['num_epochs']}"):
             lr, hr = lr.to(device), hr.to(device)
             if cfg['data']['upscale_factor'] == 16:
                 lr = F.interpolate(lr, scale_factor=0.5, mode='bicubic', align_corners=False, antialias=True).clamp(0, 1)
                 
-            sr = generator(lr)
-            loss = pixel_criterion(sr, hr)
-            optimizer_g.zero_grad()
-            loss.backward()
-            optimizer_g.step()
+            _, _, h_old, w_old = lr.size()
+            h_pad = (h_old // window_size + 1) * window_size - h_old
+            w_pad = (w_old // window_size + 1) * window_size - w_old
+            lr_padded = torch.cat([lr, torch.flip(lr, [2])], 2)[:, :, :h_old + h_pad, :]
+            lr_padded = torch.cat([lr_padded, torch.flip(lr_padded, [3])], 3)[:, :, :, :w_old + w_pad]
+            sr = model(lr_padded)
+            sr = sr[..., :h_old * scale, :w_old * scale].clamp(0, 1)
 
-            running_pixel_loss_g += loss.item()
-            running_pretraining_steps += 1
+            loss = criterion(sr, hr)
+            optimizer.zero_grad()
+            loss.backward()
+            optimizer.step()
+
+            running_loss += loss.item()
+            running_steps += 1
             if (step + 1) % cfg['train']['loss_interval'] == 0 and step != 0:
-                avg_pixel_loss_g = running_pixel_loss_g / running_pretraining_steps
+                avg_loss = running_loss / running_steps
                 train_loss_steps.append(step)
-                train_pixel_losses_g.append(avg_pixel_loss_g)
-                print(f"epoch {epoch+1}/{cfg['train']['pretrain_epochs']}  "
-                    f"step={step+1} pixel_loss_g={avg_pixel_loss_g:.4f}")
-                running_pixel_loss_g = 0.0
-                running_pretraining_steps = 0
+                train_losses.append(avg_loss)
+                print(f"epoch {epoch+1}/{cfg['train']['num_epochs']}  "
+                    f"step={step+1} loss={avg_loss:.4f}")
+                running_loss = 0.0
+                running_steps = 0
 
             if (step + 1) % cfg['train']['val_interval'] == 0 and step != 0:
-                psnr_score, ssim_score, lpips_score = evaluate_pretrain(generator, val_loader, cfg, device)
-                generator.train()
+                val_loss, psnr_score, ssim_score, lpips_score = evaluate(model, val_loader, criterion, cfg, device)
+                model.train()
+                val_losses.append(val_loss.item())
                 val_loss_steps.append(step)
                 val_psnr.append(psnr_score)
                 val_ssim.append(ssim_score)
@@ -159,42 +186,42 @@ def train(args, cfg):
                 bicubic_psnr.append(bicubic_psnr_val)
                 bicubic_ssim.append(bicubic_ssim_val)
                 bicubic_lpips.append(bicubic_lpips_val)
-                print(f"SR PSNR={psnr_score:.4f}  SR SSIM={ssim_score:.4f}  SR LPIPS={lpips_score:.4f} "
+                print(f"SR Loss={val_loss:.4f}  SR PSNR={psnr_score:.4f}  SR SSIM={ssim_score:.4f}  SR LPIPS={lpips_score:.4f} "
                     f"LR PSNR={bicubic_psnr_val:.4f} LR SSIM={bicubic_ssim_val:.4f} LR LPIPS={bicubic_lpips_val:.4f}")
                 if psnr_score > best_val_psnr:
                     best_val_psnr = psnr_score
 
                     checkpoint_g = {
-                        "model": generator.state_dict(),
-                        "optimizer": optimizer_g.state_dict(),
-                        "scheduler": scheduler_g.state_dict(),
+                        "model": model.state_dict(),
+                        "optimizer": optimizer.state_dict(),
+                        "scheduler": scheduler.state_dict(),
                         "step": step,
                         "epoch": epoch,
                     }
                     save_checkpoint(
-                        os.path.join(args.exp_path, "best_psnr_pretrained_model_g.pth"),
+                        os.path.join(args.exp_path, "best_psnr_model.pth"),
                         checkpoint_g,
                     )
                     print(f"  saved best checkpoint (psnr_score={psnr_score:.4f})")
             step += 1
         checkpoint_g = {
-            "model": generator.state_dict(),
-            "optimizer": optimizer_g.state_dict(),
-            "scheduler": scheduler_g.state_dict(),
+            "model": model.state_dict(),
+            "optimizer": optimizer.state_dict(),
+            "scheduler": scheduler.state_dict(),
             "step": step,
             "epoch": epoch,
         }
         save_checkpoint(
-            os.path.join(args.exp_path, "best_pretrained_model_g.pth"),
+            os.path.join(args.exp_path, "best_model_g.pth"),
             checkpoint_g,
         )
-        plot_curve(train_loss_steps, train_pixel_losses_g, None, None, True, "Pixel Loss", "Training pixel loss for generator", os.path.join(pretrained_dir, "pixel_loss_curve_g.png"))
-        plot_curve(val_loss_steps, bicubic_psnr, val_loss_steps, val_psnr, False, "PSNR", "Validation PSNR", os.path.join(pretrained_dir, "PSNR_curve.png"))
-        plot_curve(val_loss_steps, bicubic_ssim, val_loss_steps, val_ssim, False, "SSIM", "Validation SSIM", os.path.join(pretrained_dir, "SSIM_curve.png"))
-        plot_curve(val_loss_steps, bicubic_lpips, val_loss_steps, val_lpips, False, "LPIPS", "Validation LPIPS", os.path.join(pretrained_dir, "LPIPS_curve.png"))
-        scheduler_g.step()
-    print("     Pretraining completed. Saving final plots.")
-    with open(os.path.join(pretrained_dir, "metrics.json"), "w") as f:
+        plot_curve(train_loss_steps, train_losses, val_loss_steps, val_losses, True, "Loss", "Training loss for generator", os.path.join(graph_dir, "loss_curve.png"))
+        plot_curve(val_loss_steps, bicubic_psnr, val_loss_steps, val_psnr, False, "PSNR", "Validation PSNR", os.path.join(graph_dir, "PSNR_curve.png"))
+        plot_curve(val_loss_steps, bicubic_ssim, val_loss_steps, val_ssim, False, "SSIM", "Validation SSIM", os.path.join(graph_dir, "SSIM_curve.png"))
+        plot_curve(val_loss_steps, bicubic_lpips, val_loss_steps, val_lpips, False, "LPIPS", "Validation LPIPS", os.path.join(graph_dir, "LPIPS_curve.png"))
+        scheduler.step()
+    print("     Training completed. Saving final plots.")
+    with open(os.path.join(graph_dir, "metrics.json"), "w") as f:
         json.dump({"steps": val_loss_steps, "psnr": val_psnr, "ssim": val_ssim, "lpips": val_lpips}, f)
 
   
@@ -203,13 +230,25 @@ def evaluate_test(cfg, checkpoint_dir):
     _, _, test_loader = get_dataloaders(data_root="data", num_workers = cfg['train']['num_workers'], val_split = cfg['train']['val_split'])
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    scale = cfg['data']['upscale_factor']
+    window_size = 8
 
-    generator = Generator(num_features=cfg['model']['num_features'], num_residual_blocks=cfg['model']['num_residual_blocks'], upscale_factor=cfg['data']['upscale_factor']).to(device)
+    model = SwinIR(
+        upscale=scale, in_chans=3, img_size=48, window_size=window_size,
+        img_range=1., depths=[6, 6, 6, 6, 6, 6], embed_dim=180,
+        num_heads=[6, 6, 6, 6, 6, 6], mlp_ratio=2,
+        upsampler='pixelshuffle', resi_connection='1conv'
+    ).to(device)
     checkpoint_path = os.path.join(checkpoint_dir, "best_model_g.pth")
-    checkpoint = torch.load(checkpoint_path, map_location=device)
-    generator.load_state_dict(checkpoint["model"])
-    #model.load_state_dict(torch.load(checkpoint_path, map_location=device))
-    generator.eval()
+    pretrained = torch.load(checkpoint_path, map_location=device)
+    if 'model' in pretrained:
+        model.load_state_dict(pretrained['model'], strict=True)
+    elif 'params' in pretrained:
+        model.load_state_dict(pretrained['params'], strict=True)
+    else:
+        model.load_state_dict(pretrained, strict=True)    
+    model.eval()
+
     total_psnr_sr = total_ssim_sr = total_lpips_sr = 0.0
     total_psnr_lr = total_ssim_lr = total_lpips_lr = 0.0
 
@@ -227,7 +266,15 @@ def evaluate_test(cfg, checkpoint_dir):
                 lr = F.interpolate(lr, scale_factor=0.5, mode='bicubic', align_corners=False, antialias=True).clamp(0, 1)
             if cfg['test']['sigma'] > 0.0:
                 lr = add_noise(lr, cfg['test']['sigma'])
-            sr = generator(lr).clamp(0,1)
+            
+            _, _, h_old, w_old = lr.size()
+            h_pad = (h_old // window_size + 1) * window_size - h_old
+            w_pad = (w_old // window_size + 1) * window_size - w_old
+            lr_padded = torch.cat([lr, torch.flip(lr, [2])], 2)[:, :, :h_old + h_pad, :]
+            lr_padded = torch.cat([lr_padded, torch.flip(lr_padded, [3])], 3)[:, :, :, :w_old + w_pad]
+            sr = model(lr_padded)
+            sr = sr[..., :h_old * scale, :w_old * scale].clamp(0, 1)
+
             bicubic = F.interpolate(lr, size=(hr.shape[2], hr.shape[3]), mode='bicubic', align_corners=False).clamp(0, 1)
             min_h = min(sr.shape[2], hr.shape[2])
             min_w = min(sr.shape[3], hr.shape[3])
@@ -250,7 +297,8 @@ def evaluate_test(cfg, checkpoint_dir):
             total_lpips_lr += lpips_lr
 
             with open(results_path, "a") as f:
-                f.write(f"Image: {img_name} SR PSNR: {psnr_sr:.4f} SR SSIM: {ssim_sr:.4f} SR LPIPS: {lpips_sr:.4f}\n")
+                f.write(f"Image: {img_name}\n") 
+                f.write(f"SR PSNR: {psnr_sr:.4f} SR SSIM: {ssim_sr:.4f} SR LPIPS: {lpips_sr:.4f}\n")
                 f.write(f"LR Bicubic PSNR: {psnr_lr:.4f} LR Bicubic SSIM: {ssim_lr:.4f} LR Bicubic LPIPS: {lpips_lr:.4f}\n")
                 f.write("\n")          
             
@@ -288,7 +336,7 @@ def main():
     initialize_seed(cfg['train']['seed'])
     build_env(args.config, 'config.yaml', args.exp_path)
 
-    #train(args, cfg)
+    train(args, cfg)
     evaluate_test(cfg, args.exp_path)
 
 
