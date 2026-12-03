@@ -121,8 +121,8 @@ def train(args, cfg):
     print(f"Generator trainable parameters: {count_parameters(generator):,}")
     print(f"Discriminator trainable parameters: {count_parameters(discriminator):,}")
 
-    optimizer_g = torch.optim.AdamW(generator.parameters(), lr=cfg['train']['lr_g'], weight_decay=cfg['train']['weight_decay'])
-    optimizer_d = torch.optim.AdamW(discriminator.parameters(), lr=cfg['train']['lr_d'], weight_decay=cfg['train']['weight_decay'])
+    optimizer_g = torch.optim.Adam(generator.parameters(), lr=cfg['train']['lr_g'])
+    optimizer_d = torch.optim.Adam(discriminator.parameters(), lr=cfg['train']['lr_d'])
 
     scheduler_g = ExponentialLR(optimizer_g, cfg['train']['lr_decay_g'])
     scheduler_d = ExponentialLR(optimizer_d, cfg['train']['lr_decay_d'])
