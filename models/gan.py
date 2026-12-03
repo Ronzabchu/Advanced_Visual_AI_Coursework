@@ -1,3 +1,7 @@
+# Architecture based on SRGAN:
+# Ledig et al., "Photo-Realistic Single Image Super-Resolution Using a Generative Adversarial Network", 2017
+# arXiv:1609.04802 — https://arxiv.org/abs/1609.04802
+
 import math
 import torch
 import torch.nn as nn

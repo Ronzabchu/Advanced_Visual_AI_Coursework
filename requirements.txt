@@ -7,3 +7,6 @@ lpips
 matplotlib
 Pillow
 PyYAML
+timm
+tqdm
+numpy

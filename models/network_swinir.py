@@ -1,6 +1,8 @@
 # -----------------------------------------------------------------------------------
-# SwinIR: Image Restoration Using Swin Transformer, https://arxiv.org/abs/2108.10257
-# Originally Written by Ze Liu, Modified by Jingyun Liang.
+# SwinIR: Image Restoration Using Swin Transformer
+# Liang et al., 2021 — arXiv:2108.10257 — https://arxiv.org/abs/2108.10257
+# Source: https://github.com/JingyunLiang/SwinIR
+# Originally written by Ze Liu, modified by Jingyun Liang.
 # -----------------------------------------------------------------------------------
 
 import math

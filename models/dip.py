@@ -1,7 +1,8 @@
 """
 Deep Image Prior model for super-resolution.
 
-Based on: "Deep Image Prior" (Ulyanov et al., 2018)
+Based on: Ulyanov et al., "Deep Image Prior", 2018
+arXiv:1711.10925 — https://arxiv.org/abs/1711.10925
 Adapted from lab code for COMSM0160.
 """
 

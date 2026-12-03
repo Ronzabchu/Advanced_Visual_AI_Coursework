@@ -1,3 +1,6 @@
+# LPIPS: Zhang et al., "The Unreasonable Effectiveness of Deep Features as a Perceptual Metric", 2018
+# arXiv:1801.03924 — https://arxiv.org/abs/1801.03924
+
 import torch
 import torch.nn as nn
 import lpips

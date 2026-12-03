@@ -1,3 +1,7 @@
+# VGG perceptual loss based on:
+# Johnson et al., "Perceptual Losses for Real-Time Style Transfer and Super-Resolution", 2016
+# arXiv:1603.08155 — https://arxiv.org/abs/1603.08155
+
 import argparse
 import os
 import json
